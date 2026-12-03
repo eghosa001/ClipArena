@@ -104,7 +104,9 @@ async function upsertCampaigns(env, campaigns, checkedAt) {
     c.minimum_views_score, c.nigeria_eligible, c.withdrawal_accessible,
     c.content_permission_confirmed, c.status, c.score, c.raw_json, checkedAt, checkedAt
   ));
-  await env.DB.batch(statements);
+  for (let index = 0; index < statements.length; index += 50) {
+    await env.DB.batch(statements.slice(index, index + 50));
+  }
   return campaigns.length;
 }
 
