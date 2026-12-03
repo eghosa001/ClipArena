@@ -18,7 +18,10 @@ const VERIFIED_OPPORTUNITIES = [
   { marketplace: "Clipster", title: "BRICK BY BRICK EP [EDITS]", rate: "$1,000/1M views", budget: "$3,735 left", score: 79, url: "https://www.clipster.com/discover" },
   { marketplace: "Clipster", title: "Vintage Vuitton [TREND EDITS]", rate: "$2,000/1M views", budget: "$3,961 left", score: 86, url: "https://www.clipster.com/discover" },
   { marketplace: "Promote.fun", title: "Active creator campaigns", rate: "Up to $4 CPM observed", budget: "Multiple live budgets", score: 81, url: "https://www.promote.fun/campaigns" },
-  { marketplace: "Vues", title: "VAVADA General Twitter Logo Campaign", rate: "$200/M views", budget: "Active", score: 66, url: "https://vues.app/clipper/campaigns" },\n  { marketplace: "Clipping.net", title: "Stake X Media", rate: "$3,000/1M views", budget: "5 live bounties", score: 92, url: "https://clipping.net/c/discover" },\n  { marketplace: "Clipping.net", title: "AKO", rate: "$2,000/1M views", budget: "Live until Dec 5", score: 84, url: "https://clipping.net/c/discover" },\n  { marketplace: "Clipping.net", title: "Jim Gaffigan", rate: "$800/1M views", budget: "Open", score: 74, url: "https://clipping.net/c/discover" }
+  { marketplace: "Vues", title: "VAVADA General Twitter Logo Campaign", rate: "$200/M views", budget: "Active", score: 66, url: "https://vues.app/clipper/campaigns" },
+  { marketplace: "Clipping.net", title: "Stake X Media", rate: "$3,000/1M views", budget: "5 live bounties", score: 92, url: "https://clipping.net/c/discover" },
+  { marketplace: "Clipping.net", title: "AKO", rate: "$2,000/1M views", budget: "Live until Dec 5", score: 84, url: "https://clipping.net/c/discover" },
+  { marketplace: "Clipping.net", title: "Jim Gaffigan", rate: "$800/1M views", budget: "Open", score: 74, url: "https://clipping.net/c/discover" }
 ];
 
 const json = (data, status = 200) => new Response(JSON.stringify(data, null, 2), {
