@@ -1,0 +1,18 @@
+name: Campaign monitor
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger ClipArena monitor
+        env:
+          CLIPARENA_URL: ${{ secrets.CLIPARENA_URL }}
+          MONITOR_TOKEN: ${{ secrets.MONITOR_TOKEN }}
+        run: |
+          test -n "$CLIPARENA_URL"
+          curl --fail --silent --show-error \
+            -X POST "$CLIPARENA_URL/api/monitor" \
+            -H "Authorization: Bearer $MONITOR_TOKEN"
