@@ -117,6 +117,12 @@ async function monitor(env) {
   ]);
 
   let persisted = 0;
+  if (clipcpm.status === "fulfilled") {
+    persisted += await upsertCampaigns(env, clipcpm.value, checkedAt);
+    await env.DB.prepare(
+      "UPDATE campaigns SET status='expired' WHERE source='clipcpm' AND last_seen_at < ?"
+    ).bind(checkedAt).run();
+  }
   if (clippingNet.status === "fulfilled") {
     persisted += await upsertCampaigns(env, clippingNet.value, checkedAt);
     await env.DB.prepare(
