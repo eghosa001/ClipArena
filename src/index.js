@@ -104,7 +104,9 @@ async function upsertCampaigns(env, campaigns, checkedAt) {
     c.minimum_views_score, c.nigeria_eligible, c.withdrawal_accessible,
     c.content_permission_confirmed, c.status, c.score, c.raw_json, checkedAt, checkedAt
   ));
-  await env.DB.batch(statements);
+  for (let index = 0; index < statements.length; index += 50) {
+    await env.DB.batch(statements.slice(index, index + 50));
+  }
   return campaigns.length;
 }
 
@@ -117,6 +119,12 @@ async function monitor(env) {
   ]);
 
   let persisted = 0;
+  if (clipcpm.status === "fulfilled") {
+    persisted += await upsertCampaigns(env, clipcpm.value, checkedAt);
+    await env.DB.prepare(
+      "UPDATE campaigns SET status='expired' WHERE source='clipcpm' AND last_seen_at < ?"
+    ).bind(checkedAt).run();
+  }
   if (clippingNet.status === "fulfilled") {
     persisted += await upsertCampaigns(env, clippingNet.value, checkedAt);
     await env.DB.prepare(
