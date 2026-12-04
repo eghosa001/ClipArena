@@ -11,18 +11,26 @@ concurrency:
   cancel-in-progress: false
 jobs:
   render:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
       HF_HUB_DISABLE_TELEMETRY: "1"
       OMP_NUM_THREADS: "2"
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Install tools and check space
         run: |
           set -euo pipefail
-          test "$(df -PB1 . | awk 'NR==2{print $4}')" -gt 8000000000
-          python -m pip install --quiet gdown==5.2.0 faster-whisper==1.2.1
-          command -v ffmpeg
+          df -h .
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
+          df -h .
+          available=$(df -PB1 . | awk 'NR==2{print $4}')
+          echo "Available bytes: $available"
+          if [ "$available" -lt 8500000000 ]; then echo "Insufficient runner disk"; exit 1; fi
+          python -m pip install --no-cache-dir gdown==5.2.0 faster-whisper==1.2.1
+          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
           command -v openssl
       - name: Fetch campaign source into temporary cloud storage
         run: |
