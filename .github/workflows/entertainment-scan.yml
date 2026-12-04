@@ -1,0 +1,159 @@
+name: Full episode entertainment scan
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/entertainment-scan.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: entertainment-moments
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "4"
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools and check space
+        run: |
+          set -euo pipefail
+          df -h .
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/.ghcup
+          df -h .
+          available=$(df -PB1 . | awk 'NR==2{print $4}')
+          echo "Available bytes: $available"
+          if [ "$available" -lt 8500000000 ]; then echo "Insufficient runner disk"; exit 1; fi
+          python -m pip install --no-cache-dir gdown==5.2.0 faster-whisper==1.2.1
+          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+          command -v openssl
+      - name: Fetch campaign source into temporary cloud storage
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gdown --quiet 10qHUIn9ZMA6ypWWKZ-M7bPQIqQ3EP8ug -O work/source.mp4
+          test "$(stat -c%s work/source.mp4)" -eq 6225812017
+          ffmpeg -nostdin -hide_banner -loglevel error -i work/source.mp4 -vn -ac 1 -ar 16000 work/speech.wav
+      - name: Rank compelling complete moments across entire episode
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, re, math, textwrap, os
+          from faster_whisper import WhisperModel
+          model=WhisperModel("small.en",device="cpu",compute_type="int8",cpu_threads=4)
+          segments,info=model.transcribe("work/speech.wav",language="en",vad_filter=True,beam_size=3,word_timestamps=True)
+          rows=[s for s in segments if s.text.strip()]
+          if not rows: raise RuntimeError("No speech found")
+          os.makedirs("work/review",exist_ok=True)
+          def count(pattern,text): return len(re.findall(pattern,text,re.I))
+          hook=r"\b(why|what if|how can|how do|imagine|listen|look|the problem|the reason|the truth|I think|I don't think|I disagree|I promise|never|actually|biggest|worst|best|unbelievable|crazy|ridiculous|shocking|honestly|you can't|you cannot)\b"
+          debate=r"\b(disagree|wrong|right|but|however|instead|can't|cannot|shouldn't|should|never|always|problem|mistake|better|worst|best|overrated|underrated|unfair|ridiculous|embarrassing|controversial|pressure|fault|blame|deserve)\b"
+          surprise=r"\b(crazy|unbelievable|incredible|ridiculous|shocked|surprised|funny|laugh|joke|wild|remember|first time|suddenly|turned out|never expected|didn't expect|couldn't believe)\b"
+          story=r"\b(when I|I remember|I told|he said|she said|they said|I said|one day|at the time|the moment|then|after that|because|that's why|what happened)\b"
+          specificity=r"\b(world cup|premier league|champions league|coach|manager|player|team|goal|match|football|soccer|tournament|final|national team|injury|penalty|transfer|captain|striker)\b"
+          filler=r"\b(you know|I mean|sort of|kind of|like I said|um|uh|you get me)\b"
+          candidates=[]
+          for i,r in enumerate(rows):
+              if r.start<35: continue
+              lead=r.text.strip()
+              for j in range(i,min(len(rows),i+25)):
+                  d=rows[j].end-r.start
+                  if d>38:break
+                  if d<18:continue
+                  group=rows[i:j+1]
+                  if not re.search(r'[.!?]["\x27]?$',group[-1].text.strip()):continue
+                  text=" ".join(s.text.strip() for s in group)
+                  wc=len(text.split())
+                  if wc<35 or wc/d<1.35:continue
+                  head=" ".join(s.text.strip() for s in group[:2])[:160]
+                  tail=" ".join(s.text.strip() for s in group[-2:])
+                  weak=bool(re.match(r'^(and|um|uh|yeah|so|but|he|she|they|it|this|that)\b',lead,re.I))
+                  base=3*min(3,count(hook,head))+min(5,count(specificity,text))+1.5*bool("?" in head)+2*bool(count(r"\b(because|that's why|the reason|the point|so|actually|never|should)\b",tail))+1.5*min(2,count(r"\b\d+\b",text))-3*weak-0.7*count(filler,text)-abs(d-28)/9
+                  styles={"debate":base+2*min(5,count(debate,text)),"surprise":base+3*min(4,count(surprise,text)),"story":base+2.5*min(4,count(story,text))}
+                  if count(debate,text)+count(surprise,text)+count(story,text)==0: continue
+                  candidates.append((styles,r.start,rows[j].end,group,text))
+          if not candidates:raise RuntimeError("No qualifying complete clips")
+          chosen=[]
+          for category in ("debate","surprise","story","debate","surprise","story"):
+              ranked=sorted(candidates,key=lambda c:c[0][category],reverse=True)
+              for scores,start,end,group,text in ranked:
+                  if any(start<c["end"]+35 and end>c["start"]-35 for c in chosen):continue
+                  if count(r"\b(subscribe|sponsor|promo code|welcome back|like and subscribe)\b",text):continue
+                  k=len(chosen)+1
+                  chosen.append(dict(id=k,category=category,start=max(0,start-.15),end=end+.15,heuristic_score=round(scores[category],2),text=text,group=group))
+                  break
+          if len(chosen)<3:raise RuntimeError("Fewer than three distinct candidates")
+          def ts(t):
+              ms=max(0,round(t*1000))
+              return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+          for c in chosen:
+              words=[w for s in c["group"] for w in (s.words or [])]
+              batch=[];cues=[]
+              for w in words:
+                  if batch and (len(batch)>=5 or w.end-batch[0].start>2.4):
+                      cues.append(batch);batch=[]
+                  batch.append(w)
+              if batch:cues.append(batch)
+              if not cues:raise RuntimeError("Missing subtitle words")
+              with open(f'work/clip{c["id"]}.srt',"w",encoding="utf-8") as f:
+                  for i,b in enumerate(cues,1):
+                      line=" ".join(w.word.strip() for w in b)
+                      f.write(f'{i}\n{ts(b[0].start-c["start"])} --> {ts(b[-1].end-c["start"])}\n{textwrap.fill(line,30)}\n\n')
+              del c["group"]
+          with open("work/review/candidates.json","w") as f:json.dump({"episode_duration_seconds":info.duration,"transcribed_segments":len(rows),"ranked_candidates":len(candidates),"candidates":chosen},f,indent=2)
+          with open("work/times","w") as f:
+              for c in chosen:f.write(f'{c["id"]} {c["start"]:.3f} {c["end"]-c["start"]:.3f}\n')
+          print("Full episode seconds:",round(info.duration,1),"speech segments:",len(rows),"candidate windows:",len(candidates),"review drafts:",len(chosen))
+          PY
+      - name: Render compressed private review candidates
+        run: |
+          set -euo pipefail
+          cd work
+          while read -r id start duration; do
+            ffmpeg -nostdin -hide_banner -loglevel error -ss "$start" -i source.mp4 -t "$duration" -filter_complex "[0:v]split=2[a][b];[a]scale=540:960:force_original_aspect_ratio=increase,crop=540:960,boxblur=18:3[bg];[b]scale=540:960:force_original_aspect_ratio=decrease,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,subtitles=clip${id}.srt:force_style='FontName=DejaVu Sans,FontSize=17,Bold=1,Outline=2,Alignment=2,MarginV=78'[v]" -map "[v]" -map 0:a:0 -r 24 -c:v libx264 -preset fast -b:v 580k -maxrate 700k -bufsize 1100k -pix_fmt yuv420p -c:a aac -b:a 80k -movflags +faststart "review/clip-${id}.mp4"
+            test "$(stat -c%s "review/clip-${id}.mp4")" -le 4000000
+            ffprobe -v error -show_entries format=duration,size -of json "review/clip-${id}.mp4"
+          done < times
+      - name: Encrypt review bundle
+        run: |
+          set -euo pipefail
+          cat > work/recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDHTCCAgWgAwIBAgIUXYgzcLf13Mm8Mwa/Gl5pKKpsKkswDQYJKoZIhvcNAQEL
+          BQAwHjEcMBoGA1UEAwwTQ2xpcEFyZW5hIG9uZSBkcmFmdDAeFw0yNjEyMDQwMzQ0
+          NDdaFw0yNzEyMDQwMzQ0NDdaMB4xHDAaBgNVBAMME0NsaXBBcmVuYSBvbmUgZHJh
+          ZnQwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDhC3GdKlG3K4nf02Ts
+          XhPWjf5V0OC3i6cr0M0mnebSeMOhMtUXLixBRANtIIsozLJ91wCL9MuL/pMkLw+C
+          KlbM2EhLCGGZc26ntdMG/Q1mdZjfr++OWz9kDyIassnQND4TbTfNSdU77Yx8mfit
+          cY8wR+RgNSia4DT0QxeR7a+9j/Ev6CqTHRvWVp9zn+mH6SY8iMLUpEch3ceMTzvk
+          WatblXbKU/ABOX5ixi7yi0SqIk/Kn0vbrz9rq4kFGKVtjWd90CHFu/SAh/4u6i44
+          EhnhpQen8t6AkSdlFqGNcX6OHMdIdNcYoDOIiW6hTirbIWNBYDlc9BD62AB11ZL8
+          SA3xAgMBAAGjUzBRMB0GA1UdDgQWBBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAfBgNV
+          HSMEGDAWgBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAPBgNVHRMBAf8EBTADAQH/MA0G
+          CSqGSIb3DQEBCwUAA4IBAQCubkBeiqetEqWbhXuiV/BOv8IEJjL+f7lHhFwj0M7i
+          fVA8TsQiEHTJO2YQBzu3AhbI0fZ0raq9fzlZUBtdn9ZKJCOyNzsUcd3xkQTc5KFH
+          n5unx4zCfPsd2JE4XOTEIIagihHRwdxAsSwuLAhJ8haikelvBpXPC35H9v9dX5RT
+          /d9tR9UVE5kTFvE8TyhehZidbkJiXVoOS1shpjoY+gw0Wp6UvEpa7m1BGuHxXRo8
+          CkVI9qxhtMw7sdLi0ga77LlMo5bwo4gieFqaFKYfs8cP1gROVbUWY9QYnjmNVet2
+          rK2p0Vd6r1cWPlcZ1Bh7ffPVkCVNA0n9ANO0Op9ExMkw
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -p output
+          tar -C work/review -cf work/review.tar .
+          openssl cms -encrypt -binary -aes256 -outform DER -in work/review.tar -out output/entertainment.p7m work/recipient.pem
+          rm -rf work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-entertainment-candidates
+          path: output/entertainment.p7m
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Remove temporary files
+        if: always()
+        run: rm -rf work output
