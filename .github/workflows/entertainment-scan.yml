@@ -124,23 +124,29 @@ jobs:
           set -euo pipefail
           cat > work/recipient.pem <<'CERT'
           -----BEGIN CERTIFICATE-----
-          MIIDHTCCAgWgAwIBAgIUXYgzcLf13Mm8Mwa/Gl5pKKpsKkswDQYJKoZIhvcNAQEL
-          BQAwHjEcMBoGA1UEAwwTQ2xpcEFyZW5hIG9uZSBkcmFmdDAeFw0yNjEyMDQwMzQ0
-          NDdaFw0yNzEyMDQwMzQ0NDdaMB4xHDAaBgNVBAMME0NsaXBBcmVuYSBvbmUgZHJh
-          ZnQwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDhC3GdKlG3K4nf02Ts
-          XhPWjf5V0OC3i6cr0M0mnebSeMOhMtUXLixBRANtIIsozLJ91wCL9MuL/pMkLw+C
-          KlbM2EhLCGGZc26ntdMG/Q1mdZjfr++OWz9kDyIassnQND4TbTfNSdU77Yx8mfit
-          cY8wR+RgNSia4DT0QxeR7a+9j/Ev6CqTHRvWVp9zn+mH6SY8iMLUpEch3ceMTzvk
-          WatblXbKU/ABOX5ixi7yi0SqIk/Kn0vbrz9rq4kFGKVtjWd90CHFu/SAh/4u6i44
-          EhnhpQen8t6AkSdlFqGNcX6OHMdIdNcYoDOIiW6hTirbIWNBYDlc9BD62AB11ZL8
-          SA3xAgMBAAGjUzBRMB0GA1UdDgQWBBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAfBgNV
-          HSMEGDAWgBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAPBgNVHRMBAf8EBTADAQH/MA0G
-          CSqGSIb3DQEBCwUAA4IBAQCubkBeiqetEqWbhXuiV/BOv8IEJjL+f7lHhFwj0M7i
-          fVA8TsQiEHTJO2YQBzu3AhbI0fZ0raq9fzlZUBtdn9ZKJCOyNzsUcd3xkQTc5KFH
-          n5unx4zCfPsd2JE4XOTEIIagihHRwdxAsSwuLAhJ8haikelvBpXPC35H9v9dX5RT
-          /d9tR9UVE5kTFvE8TyhehZidbkJiXVoOS1shpjoY+gw0Wp6UvEpa7m1BGuHxXRo8
-          CkVI9qxhtMw7sdLi0ga77LlMo5bwo4gieFqaFKYfs8cP1gROVbUWY9QYnjmNVet2
-          rK2p0Vd6r1cWPlcZ1Bh7ffPVkCVNA0n9ANO0Op9ExMkw
+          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
+          k9UzLSi8u/QtCxCkICUUUrtP30aVJpZcN9WKFPU=
           -----END CERTIFICATE-----
           CERT
           mkdir -p output
