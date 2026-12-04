@@ -1,0 +1,123 @@
+name: One cloud clipping draft
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/one-cloud-draft.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: one-cloud-draft
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - name: Install tools and check space
+        run: |
+          set -euo pipefail
+          test "$(df -PB1 . | awk 'NR==2{print $4}')" -gt 8000000000
+          python -m pip install --quiet gdown==5.2.0 faster-whisper==1.2.1
+          command -v ffmpeg
+          command -v openssl
+      - name: Fetch campaign source into temporary cloud storage
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          gdown --quiet 10qHUIn9ZMA6ypWWKZ-M7bPQIqQ3EP8ug -O work/source.mp4
+          test "$(stat -c%s work/source.mp4)" -eq 6225812017
+          ffmpeg -nostdin -hide_banner -loglevel error -ss 120 -i work/source.mp4 -t 600 -vn -ac 1 -ar 16000 work/speech.wav
+      - name: Select a complete spoken moment and generate subtitles
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import re, json, textwrap
+          from faster_whisper import WhisperModel
+          model = WhisperModel("base.en",device="cpu",compute_type="int8",cpu_threads=2)
+          segments, _ = model.transcribe("work/speech.wav",language="en",vad_filter=True,beam_size=2,word_timestamps=True)
+          rows = [s for s in segments if s.text.strip()]
+          hooks = re.compile(r"\b(why|what|how|never|actually|because|remember|truth|biggest|imagine|first|crazy)\b", re.I)
+          candidates = []
+          for i, r in enumerate(rows):
+              for j in range(i,len(rows)):
+                  duration = rows[j].end-r.start
+                  if duration>45: break
+                  if duration<25: continue
+                  group = rows[i:j+1]
+                  text = " ".join(s.text.strip() for s in group)
+                  if len(text.split())<40 or not re.search(r"[.!?]$",text): continue
+                  lead = " ".join(s.text.strip() for s in group[:2])
+                  score = 3*len(hooks.findall(lead))+min(5,len(hooks.findall(text)))+sum(s.end-s.start for s in group)/duration-abs(duration-35)/15
+                  if re.match(r"^(and|uh|um|yeah|so|but)\b",lead,re.I): score-=2
+                  candidates.append((score,group))
+          if not candidates: raise RuntimeError("No self-contained speech candidate found.")
+          group=max(candidates,key=lambda x:x[0])[1]
+          start=max(0,group[0].start-.15)
+          end=group[-1].end+.2
+          def ts(t):
+              ms=max(0,round(t*1000))
+              return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+          words=[w for s in group for w in (s.words or [])]
+          cues=[]
+          batch=[]
+          for w in words:
+              if batch and (len(batch)>=6 or w.end-batch[0].start>2.8):
+                  cues.append(batch);batch=[]
+              batch.append(w)
+          if batch:cues.append(batch)
+          if not cues: raise RuntimeError("No subtitle timestamps")
+          with open("work/clip.srt","w",encoding="utf-8") as f:
+              for i,b in enumerate(cues,1):
+                  line=" ".join(w.word.strip() for w in b)
+                  f.write(f"{i}\n{ts(b[0].start-start)} --> {ts(b[-1].end-start)}\n{textwrap.fill(line,32)}\n\n")
+          with open("work/times","w") as f:f.write(f"{120+start:.3f} {end-start:.3f}\n")
+          PY
+      - name: Render one vertical review draft
+        run: |
+          set -euo pipefail
+          read -r start duration < work/times
+          cd work
+          ffmpeg -nostdin -hide_banner -loglevel error -ss "$start" -i source.mp4 -t "$duration" -filter_complex "[0:v]split=2[a][b];[a]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,boxblur=20:5[bg];[b]scale=720:1280:force_original_aspect_ratio=decrease,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,subtitles=clip.srt:force_style='FontName=DejaVu Sans,FontSize=16,Bold=1,Outline=2,Alignment=2,MarginV=80'[v]" -map "[v]" -map 0:a:0 -r 30 -c:v libx264 -preset fast -b:v 1700k -maxrate 2000k -bufsize 3000k -pix_fmt yuv420p -c:a aac -b:a 96k -movflags +faststart draft.mp4
+          test "$(stat -c%s draft.mp4)" -le 15000000
+          ffprobe -v error -show_entries stream=codec_name,width,height -show_entries format=duration,size -of json draft.mp4
+      - name: Encrypt draft before publishing artifact
+        run: |
+          set -euo pipefail
+          cat > work/recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDHTCCAgWgAwIBAgIUXYgzcLf13Mm8Mwa/Gl5pKKpsKkswDQYJKoZIhvcNAQEL
+          BQAwHjEcMBoGA1UEAwwTQ2xpcEFyZW5hIG9uZSBkcmFmdDAeFw0yNjEyMDQwMzQ0
+          NDdaFw0yNzEyMDQwMzQ0NDdaMB4xHDAaBgNVBAMME0NsaXBBcmVuYSBvbmUgZHJh
+          ZnQwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDhC3GdKlG3K4nf02Ts
+          XhPWjf5V0OC3i6cr0M0mnebSeMOhMtUXLixBRANtIIsozLJ91wCL9MuL/pMkLw+C
+          KlbM2EhLCGGZc26ntdMG/Q1mdZjfr++OWz9kDyIassnQND4TbTfNSdU77Yx8mfit
+          cY8wR+RgNSia4DT0QxeR7a+9j/Ev6CqTHRvWVp9zn+mH6SY8iMLUpEch3ceMTzvk
+          WatblXbKU/ABOX5ixi7yi0SqIk/Kn0vbrz9rq4kFGKVtjWd90CHFu/SAh/4u6i44
+          EhnhpQen8t6AkSdlFqGNcX6OHMdIdNcYoDOIiW6hTirbIWNBYDlc9BD62AB11ZL8
+          SA3xAgMBAAGjUzBRMB0GA1UdDgQWBBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAfBgNV
+          HSMEGDAWgBTztbmEyCXL+Kqu7xoxkyLZv8LRGjAPBgNVHRMBAf8EBTADAQH/MA0G
+          CSqGSIb3DQEBCwUAA4IBAQCubkBeiqetEqWbhXuiV/BOv8IEJjL+f7lHhFwj0M7i
+          fVA8TsQiEHTJO2YQBzu3AhbI0fZ0raq9fzlZUBtdn9ZKJCOyNzsUcd3xkQTc5KFH
+          n5unx4zCfPsd2JE4XOTEIIagihHRwdxAsSwuLAhJ8haikelvBpXPC35H9v9dX5RT
+          /d9tR9UVE5kTFvE8TyhehZidbkJiXVoOS1shpjoY+gw0Wp6UvEpa7m1BGuHxXRo8
+          CkVI9qxhtMw7sdLi0ga77LlMo5bwo4gieFqaFKYfs8cP1gROVbUWY9QYnjmNVet2
+          rK2p0Vd6r1cWPlcZ1Bh7ffPVkCVNA0n9ANO0Op9ExMkw
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -p output
+          openssl cms -encrypt -binary -aes256 -outform DER -in work/draft.mp4 -out output/draft.mp4.p7m work/recipient.pem
+          rm -rf work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-review-draft
+          path: output/draft.mp4.p7m
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Remove source and intermediate files
+        if: always()
+        run: rm -rf work output
