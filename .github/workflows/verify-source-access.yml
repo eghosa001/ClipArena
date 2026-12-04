@@ -1,0 +1,37 @@
+name: Verify campaign source files
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/verify-source-access.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --quiet gdown==5.2.0 requests
+      - name: Verify organizer folders without downloading video bodies
+        run: |
+          python - <<'PY'
+          import gdown, requests, json
+          folders={"Pranos":"1ApYx2N68uDL6gH68sNndHrK5t5_wg3eq","Mayday":"1cEsQoMR53gjkYG6KfSA8pYcHw5pt4RKp","Lumiiifox":"1I9pgOH-H0iEYX_dP3QGs1kH7cGSb-b84","TSteezy":"1VN2W0xryWWYVS2KZ8LREs3cOA4pQrZAd","Jackelyne":"1HnDnfeTSgtcysEhfyVvOKtgPuM5h5qGt"}
+          for name,fid in folders.items():
+              try:
+                  files=gdown.download_folder(id=fid,quiet=True,skip_download=True,remaining_ok=True)
+                  print(name, "listed files", len(files or []))
+                  for f in (files or [])[:12]:
+                      if not f.path.lower().endswith((".mp4",".mov",".mkv",".webm")):continue
+                      try:
+                          r=requests.get("https://drive.google.com/uc",params={"id":f.id,"export":"download","confirm":"t"},headers={"Range":"bytes=0-4095"},stream=True,timeout=20)
+                          data=next(r.iter_content(4096),b"")
+                          media=(b"ftyp" in data[:64] or data.startswith(b"\x1aE\xdf\xa3") or r.headers.get("Content-Type","").startswith("video/"))
+                          print(name, json.dumps({"file":f.path,"id":f.id,"http":r.status_code,"type":r.headers.get("Content-Type"),"range":r.headers.get("Content-Range"),"media_bytes_verified":media}))
+                          r.close()
+                      except Exception as e: print(name,"probe failed",str(e)[:150])
+              except Exception as e: print(name,"folder unavailable",str(e)[:200])
+          PY
